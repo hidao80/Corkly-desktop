@@ -1,29 +1,36 @@
 name: CI
 
-permissions: {}
+permissions:
+  contents: read
 
 defaults:
   run:
     shell: bash
 
+# Never run releases for the same tag concurrently, and never cancel one that is in progress.
+# However, GitHub cancels a pending run when a newer one arrives (only one run can be pending at a time).
+# If a run is cancelled, e.g. by a timeout (timeout-minutes), the cleanup job below deletes the unfinished draft.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
 
 jobs:
   lint:
     runs-on: ubuntu-slim
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: flatt-security/setup-takumi-guard-npm@v1
+      - uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
       - uses: ./.github/actions/setup
       - run: bun run fmt:check
       - run: bun run lint
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('bun.lock') }}
@@ -42,10 +49,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: flatt-security/setup-takumi-guard-npm@v1
+      - uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
       - uses: ./.github/actions/setup
       # Tauri v2 on Linux needs webkit2gtk-4.1 + gtk-3 + rsvg2 + patchelf.
       # macOS / Windows have no comparable prerequisite (WebView2 is bundled on
