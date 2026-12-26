@@ -140,7 +140,7 @@ jobs:
   cleanup:
     needs: [draft, release]
     if: ${{ always() && (needs.draft.result == 'cancelled' || contains(fromJSON('["failure", "cancelled"]'), needs.release.result)) }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       # 下書きリリースの一覧と削除に必要
