@@ -3,10 +3,6 @@ name: CI
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
 # Never run releases for the same tag concurrently, and never cancel one that is in progress.
 # However, GitHub cancels a pending run when a newer one arrives (only one run can be pending at a time).
 # If a run is cancelled, e.g. by a timeout (timeout-minutes), the cleanup job below deletes the unfinished draft.
@@ -39,26 +35,89 @@ jobs:
       - run: bunx playwright install --with-deps --only-shell chromium
       - run: bun run test
 
-  build:
+  # release の各OSのジョブが別々に下書きを作って重複しないよう、先に下書きリリースを1つだけ作る
+  draft:
+    needs: lint
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      # 下書きリリースの一覧と作成に必要
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the app version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "${version}" ]; then
+            echo "::error::タグ ${GITHUB_REF_NAME} と package.json の version（${version}）が一致しません"
+            exit 1
+          fi
+      # 再実行のときは、同じタグの下書きがあれば使い回す。公開済みなら上書きしないよう止める
+      - name: Create the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_BODY: |
+            ## インストール
+            - Windows: `Corkly_*_x64-setup.exe`
+            - macOS: Apple Silicon は `*_aarch64.dmg`、Intel は `*_x64.dmg`
+            - Linux: `.AppImage` / `.deb`
+
+            コード署名をしていないため、初回起動時にOSの警告が出ます。
+            - Windows: 「詳細情報」→「実行」
+            - macOS: アプリを右クリック →「開く」（またはシステム設定の「プライバシーとセキュリティ」で許可）
+        run: |
+          releases="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"${GITHUB_REF_NAME}\") | \"\(.draft) \(.id)\"")"
+          if grep -q '^false ' <<< "${releases}"; then
+            echo "::error::${GITHUB_REF_NAME} のリリースは公開済みです"
+            exit 1
+          fi
+          id="$(awk 'NR == 1 { print $2 }' <<< "${releases}")"
+          if [ -z "${id}" ]; then
+            id="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="${GITHUB_REF_NAME}" \
+              -f name="Corkly ${GITHUB_REF_NAME}" \
+              -f body="${RELEASE_BODY}" \
+              -F draft=true \
+              -F generate_release_notes=true \
+              --jq .id)"
+          fi
+          echo "release_id=${id}" >> "${GITHUB_OUTPUT}"
+
+  release:
+    needs: draft
     strategy:
       # Don't cancel the other OSes when one fails — a single-platform issue
       # shouldn't hide the state of the others.
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # macOSはApple Silicon（macos-latest）・Intel（macos-15-intel）向けを別々にビルドする。
+        # build-sidecar.ts はホスト向けのCLIしか作らないため、--target でのクロスビルドはできない
+        os: [windows-latest, ubuntu-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
+    permissions:
+      # ファイルのアップロードに必要
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: flatt-security/setup-takumi-guard-npm@14f07d0cbc739b42a1b7c70a04c2b84cd1318ddd # v1.4.0
       - uses: ./.github/actions/setup
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
       # Tauri v2 on Linux needs webkit2gtk-4.1 + gtk-3 + rsvg2 + patchelf.
       # macOS / Windows have no comparable prerequisite (WebView2 is bundled on
       # Windows 10 1803+, WebKit is a system framework on macOS).
       - name: Install Linux Tauri dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -67,4 +126,33 @@ jobs:
             librsvg2-dev \
             patchelf \
             libssl-dev
-      - run: bun run tauri build --no-bundle
+      # ビルドして、draft ジョブが作った下書きにインストーラーを添付する。証明書が無いためコード署名はしない
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: bun run tauri
+          releaseId: ${{ needs.draft.outputs.release_id }}
+
+  # ビルドが1つでも失敗するか、取り消し（時間切れを含む）で終わったら、下書きリリースを添付ファイルごと消す。
+  # 下書きが消えるため、やり直すときは失敗したジョブだけでなく全ジョブを再実行する。
+  # 公開済みのリリース・タグ・Rustのキャッシュは消さない
+  cleanup:
+    needs: [draft, release]
+    if: ${{ always() && (needs.draft.result == 'cancelled' || contains(fromJSON('["failure", "cancelled"]'), needs.release.result)) }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      # 下書きリリースの一覧と削除に必要
+      contents: write
+    steps:
+      - name: Delete the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ids="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
+            --jq ".[] | select(.draft and .tag_name == \"${GITHUB_REF_NAME}\") | .id")"
+          for id in ${ids}; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+            echo "下書きリリース ${id}（${GITHUB_REF_NAME}）を削除しました"
+          done
