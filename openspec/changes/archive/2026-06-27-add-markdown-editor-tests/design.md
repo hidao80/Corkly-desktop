@@ -64,9 +64,10 @@ This change is the foundation. It picks the stack, wires the plumbing, lands fou
 **Choice**: A separate `vitest.config.ts` file that imports `vite.config.ts` and merges via Vitest's `mergeConfig`. Corkly's `vite.config.ts` exports an `async (env) => ({...})` factory, so the merge has to `await` it inside an outer functional `defineConfig` — Vitest's docs show the functional form explicitly for this case.
 
 ```ts
+import { playwright } from "@vitest/browser-playwright";
 // vitest.config.ts (sketch)
 import { defineConfig, mergeConfig } from "vitest/config";
-import { playwright } from "@vitest/browser-playwright";
+
 import viteConfig from "./vite.config";
 
 export default defineConfig(async (env) =>
