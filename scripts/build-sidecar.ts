@@ -12,10 +12,10 @@ import { fileURLToPath } from "node:url";
 // Platform layout inside the bundle after Tauri strips the triple:
 // - macOS: `Corkly.app/Contents/MacOS/cork`, symlinked to /usr/local/bin/cork
 //   by the Homebrew Cask.
-// - Windows: `<InstallDir>\cork.exe`, renamed to `cork.exe` by the NSIS
-//   installer's post-install hook and the install dir is added to user PATH.
-// - Linux: `/usr/bin/cork`, symlinked to `/usr/bin/cork` by the deb
-//   post-install script (or launched directly out of the AppImage).
+// - Windows: `<InstallDir>\cork.exe`; the NSIS installer's post-install hook
+//   adds the install dir to the user PATH.
+// - Linux: `/usr/bin/cork`, installed directly by the deb (or launched
+//   directly out of the AppImage).
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const srcTauri = join(scriptDir, "..", "src-tauri");

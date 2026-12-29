@@ -1,15 +1,11 @@
 ; Corkly custom NSIS installer hooks.
 ;
 ; Wired into Tauri's default NSIS template via
-; `bundle.windows.nsis.installerHooks` in `tauri.conf.json`. Two responsibilities:
+; `bundle.windows.nsis.installerHooks` in `tauri.conf.json`. Tauri's own template
+; already installs the CLI as `$INSTDIR\cork.exe`, next to the GUI binary
+; `Corkly.exe`, so no rename is needed. One responsibility:
 ;
-;   1. Rename `cork.exe` (the name Tauri's sidecar packaging produces) to
-;      `cork.exe` in place, directly in `$INSTDIR`, so the user-facing command
-;      matches macOS / Linux (`cork`). This is safe to live next to the GUI
-;      binary because the product is named `Corkly.exe` — six letters, not a
-;      case-insensitive collision with `cork.exe` the way the old `Cork.exe`
-;      name was.
-;   2. **Append** `$INSTDIR` to the per-user PATH (`HKCU\Environment\Path`)
+;   - **Append** `$INSTDIR` to the per-user PATH (`HKCU\Environment\Path`)
 ;      without ever clobbering the existing value.
 ;
 ; SAFETY NOTE — this hook was rewritten after an earlier version overwrote a
@@ -54,15 +50,6 @@
 ; -- Install ------------------------------------------------------------------
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; Rename cork.exe → cork.exe, in place. `Delete` on the target handles
-  ; the upgrade case where the previous install left the file behind.
-  ; `IfFileExists` on the source keeps the hook safe when the sidecar wasn't
-  ; emitted (bundling regression, manual repackage).
-  ;IfFileExists "$INSTDIR\cork.exe" 0 cork_rename_done
-  ;  Delete "$INSTDIR\cork.exe"
-  ;  Rename "$INSTDIR\cork.exe" "$INSTDIR\cork.exe"
-  ;cork_rename_done:
-
   ; -- Append $INSTDIR to HKCU\Environment\Path -----------------------------
   Push $R0                      ; $R0 = current PATH
   Push $R1                      ; $R1 = ";PATH;"  (wrapped haystack)
@@ -238,8 +225,7 @@
     Pop $R1
     Pop $R0
 
-    ; Remove the renamed CLI binary. Uninstall would leave it otherwise
-    ; because Tauri's manifest only tracks `cork.exe`, not the post-hook
-    ; `cork.exe`.
+    ; Remove the CLI binary. Tauri's uninstaller also deletes it, so this is
+    ; only a safeguard.
     Delete "$INSTDIR\cork.exe"
 !macroend

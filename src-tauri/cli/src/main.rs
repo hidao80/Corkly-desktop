@@ -33,20 +33,16 @@ struct Cli {
 /// instance and exits the spawned process.
 ///
 /// Platform layout:
-/// - macOS: `Corkly.app/Contents/MacOS/{cork,cork}` (siblings, Cargo package
-///   name for the GUI; Homebrew Cask symlinks `cork` to `cork` on PATH)
-/// - Linux: `/usr/bin/{cork,cork}` (siblings; deb postinst symlinks
-///   `cork` → `cork` on PATH), AppImage-extracted equivalent
-/// - Windows: **GUI and CLI live in different directories** because Windows
-///   is case-insensitive and `Corkly.exe` (GUI) would collide with `cork.exe`
-///   (CLI) in a shared parent. NSIS lays it out as
-///   `<InstallDir>\Corkly.exe` and `<InstallDir>\bin\cork.exe`, and only the
-///   `bin\` subdir is added to user PATH so `cork` on the command line
-///   resolves to the CLI, not the GUI
+/// - macOS: `Corkly.app/Contents/MacOS/{Corkly,cork}` (siblings, Cargo package
+///   name for the GUI; Homebrew Cask symlinks `cork` onto PATH)
+/// - Linux: `/usr/bin/{Corkly,cork}` (siblings, already on PATH),
+///   AppImage-extracted equivalent
+/// - Windows: `<InstallDir>\{Corkly.exe,cork.exe}` (siblings; the NSIS hook adds
+///   `<InstallDir>` to the user PATH)
 #[cfg(target_os = "windows")]
 const APP_BINARY_NAME: &str = "Corkly.exe";
 #[cfg(not(target_os = "windows"))]
-const APP_BINARY_NAME: &str = "cork";
+const APP_BINARY_NAME: &str = "Corkly";
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -126,10 +122,8 @@ fn resolve_workspace(path: &Path) -> Result<PathBuf, String> {
 /// binary in `/opt/homebrew/bin` (and `cork` there is the symlink to ourselves)
 /// instead of inside the bundle's `Contents/MacOS`.
 ///
-/// On Windows the NSIS installer moves the CLI into a `bin\` subdirectory to
-/// avoid the case-insensitive filename collision between `Corkly.exe` (the GUI)
-/// and `cork.exe` (the CLI). If the sibling lookup misses there, walk one
-/// directory up.
+/// On Windows, if the sibling lookup misses, walk one directory up as a
+/// fallback for a CLI placed in a subdirectory of the install directory.
 fn locate_app_binary() -> Result<PathBuf, String> {
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot determine the CLI's own path: {e}"))?;
@@ -219,7 +213,7 @@ mod tests {
 
     #[test]
     fn resolve_app_binary_errors_when_sibling_is_a_directory() {
-        // A directory named `cork` next to the CLI is not a launchable binary.
+        // A directory named like the app next to the CLI is not a launchable binary.
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir(tmp.path().join(APP_BINARY_NAME)).unwrap();
         assert!(resolve_app_binary(tmp.path()).is_err());
